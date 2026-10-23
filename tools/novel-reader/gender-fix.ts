@@ -2,7 +2,7 @@
 // ต้นเหตุ (45305): ต้นฉบับเรียกเทพ/ผู้ทรงพลังด้วย 祂 (ไม่บอกเพศ) ~2.8 หมื่นครั้ง → แปลเป็น "เขา" หมด แม้เป็นเทพธิดา/ราชินี
 // โมเดลแก้ได้อย่างเดียว: เขา→เธอ/นาง (ตรวจด้วยโค้ด: เปลี่ยนกลับแล้วต้องได้ข้อความเดิมเป๊ะ) ไม่งั้นทิ้ง
 //
-//   node gender-fix.ts --lib <โฟลเดอร์ที่มี chapters/ + glossary.json> --range 1-1779 [--workers 6] [--only 5,9] [--model gpt-5.6-sol]
+//   node gender-fix.ts --lib <โฟลเดอร์ที่มี chapters/ + glossary.json> --range 1-1779 [--workers 6] [--only 5,9] [--model gpt-5.6-luna]
 //   ผล: แก้ไฟล์ chapters/chapterN.md ในที่ + log ที่ <lib>/gender-fix/chN.json (บทที่ทำแล้วข้าม — ลบ log เพื่อทำซ้ำ)
 import { mkdirSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -15,7 +15,7 @@ const LIB = opt('--lib') ?? join(import.meta.dirname, 'library', '45305');
 const [FROM, TO] = (opt('--range') ?? '1-99999').split('-').map(Number);
 const ONLY = opt('--only')?.split(',').map(Number);
 const WORKERS = Number(opt('--workers') ?? 6);
-const MODEL = opt('--model') ?? 'gpt-5.6-sol';
+const MODEL = opt('--model') ?? 'gpt-5.6-luna';
 const LOGDIR = join(LIB, 'gender-fix');
 mkdirSync(LOGDIR, { recursive: true });
 
