@@ -1284,7 +1284,7 @@ if (flag('--raw')) {
     p2.lastUrl = lastRaw;
     const nextCid = p2.order[last];
     // แปลครบทุกบทในสารบัญแล้ว → ไม่มีจุดต่อ (เดิมค้างค่าเก่าไว้ เคยชี้กลับไปบท 1751 ทั้งที่แปลถึง 1779) ; --continue จะตามลิงก์ "บทถัดไป" จากบทล่าสุดเอง
-    p2.nextUrl = nextCid ? lastRaw.replace(/\/\d+(\/?)$/, `/${nextCid}$1`) : undefined;
+    p2.nextUrl = nextCid ? lastRaw.replace(/\/\d+(\.html|\/?)$/, `/${nextCid}$1`) : undefined;
   }
   writeJson(pPath, p2);
   buildReader(id, p2);

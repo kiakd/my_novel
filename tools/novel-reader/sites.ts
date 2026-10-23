@@ -16,7 +16,11 @@ export type Site = {
   contentSelector: string; // รอ selector นี้ = หน้าโหลดเสร็จ / ผ่าน Cloudflare แล้ว
   extract: (page: Page) => Promise<Chapter>;
   firstChapter?: (page: Page, bookId: string) => Promise<string | null>; // เรื่องใหม่: หาลิงก์บทแรกจากสารบัญ
+  // prefetch.ts: เรื่องนี้เป็นของเว็บไหน (จากรหัสเรื่องใน library) + สารบัญทั้งเรื่องเรียงตามลำดับบท
+  ownsBook?: (bookId: string) => boolean;
+  toc?: (page: Page, bookId: string) => Promise<TocEntry[]>;
 };
+export type TocEntry = { cid: string; title: string; url: string };
 
 // หา link "บทถัดไป" จากข้อความปุ่ม — ใช้ได้กับเว็บจีนส่วนใหญ่
 async function findNext(page: Page): Promise<string | null> {
@@ -65,6 +69,122 @@ const shuba69: Site = {
       return (numbered[0] ?? links.filter((l) => l.cid > 0).sort((a, b) => a.cid - b.cid)[0])?.href ?? null;
     }, bookId);
   },
+  ownsBook: (id) => /^\d+$/.test(id),
+  // สารบัญ: ลิงก์ /txt/<เรื่อง>/<รหัสบท> ทุกบท — รหัสบทเรียงตามลำดับที่ลง (สารบัญแสดงล่าสุดก่อน จึงต้องเรียงเอง)
+  async toc(page, bookId) {
+    await page.goto(`https://www.69shuba.com/book/${bookId}/`, { waitUntil: 'domcontentloaded' });
+    const links: TocEntry[] = await page.evaluate((id: string) => {
+      const seen = new Set<string>();
+      return [...document.querySelectorAll<HTMLAnchorElement>(`a[href*="/txt/${id}/"]`)].flatMap((a) => {
+        const cid = a.getAttribute('href')?.match(/\/txt\/\d+\/(\d+)/)?.[1];
+        if (!cid || seen.has(cid)) return [];
+        seen.add(cid);
+        return [{ cid, title: a.textContent?.trim() ?? '', url: `https://www.69shuba.com/txt/${id}/${cid}` }];
+      });
+    }, bookId);
+    return links.sort((a, b) => Number(a.cid) - Number(b.cid));
+  },
+};
+
+// 38看书 (เว็บลงซ้ำ ใช้กับเรื่องที่ 69shuba ไม่มี) — รหัสเรื่องใน library = "k38-<เลขเรื่อง>"
+// 1 บทแบ่งหลายหน้า (xxx.html → xxx_2.html …) ตาม "下一页" จนเจอ "下一章"
+// เว็บแทรกข้อความขยะกันดึงท้ายประโยค เช่น "￠萝-拉?晓-说! +追·罪,欣?章-踕," / "*a\i′t^i~n/g+x^i^a`o^s·h￠u~o^.^c\o!m*"
+// = ตัวอักษรเดี่ยวสลับเครื่องหมายครึ่งตัว ≥3 คู่ (เนื้อเรื่องจริงใช้เครื่องหมายเต็มตัว ，。！？ จึงไม่โดน)
+// ขยะสั้นท้ายประโยค "。¨6+1~" "。-二`8/" "。,2?0￠2!3!" และเครื่องหมายแปลกเดี่ยวๆ (` ~ ′ ^ ¨ ￠ ไม่มีในเนื้อเรื่องจริง)
+// และสลับตัวอักษรหน้าตาคล้าย: 四→西, 已→己, 直→首 — แก้เฉพาะตำแหน่งที่ตัวเดิมเป็นไปไม่ได้ (自己/知己/东西/首先/颔首 ไม่โดน)
+const K38_JUNK = /[*¨￠]?(?:[一-鿿A-Za-z0-9][￠¨!·\\/.^~*′`+?,\-_ ]+){3,}[一-鿿A-Za-z0-9]?[￠¨!·\\/.^~*′`+?,\-_ ]*/g;
+const K38_TAIL = /([。！？”…）」』\]】])[^。！？”…）」』\]】]{0,15}$/;
+const K38_GLYPH: [RegExp, string][] = [
+  [/己经/g, '已经'],
+  [/(?<![自知克异利舍一律恕推守由为正修])己(?![方任身见出])/g, '已'],
+  [/(?<!东)西(?=[位个人名只件道座级阶层品次成十百千万种句条颗枚把块株处周肢溅散起下]|面八方)/g, '四'],
+  [/首(?=接|到|播|冲|勾勾|线|视|奔|言|白|觉|至|达|升|挺)|(?<=[简径笔竖率一])首(?![先领次脑长座席都级批府页尾部位诗歌曲词])/g, '直'],
+];
+export const cleanK38 = (s: string) => {
+  let t = s.replace(K38_JUNK, '');
+  // ท้ายประโยคเหลือเศษสั้นที่มีเครื่องหมายแปลก → ตัดทิ้ง
+  t = t.replace(K38_TAIL, (m, end: string) => {
+    const tail = m.slice(end.length);
+    const junk = /[`~′^¨￠*+\/\\]/.test(tail) || /^[\x20-\x7e·]+$/.test(tail)
+      || (tail.length <= 8 && (tail.match(/[一-鿿]/g) ?? []).length <= 1 && /[!?,.\-0-9]/.test(tail)); // "。?武.4"
+    return junk ? end : m;
+  });
+  t = t.replace(/([。！？…])(?:[!?,.·\-\\+_/]+|[0-9]*[!?,.·\-\\+_/]+[0-9]*)/g, '$1'); // "。!”" "。.知你是哪位" "。0?0”" "。28/”"
+  t = t.replace(/[`~′^¨￠]/g, '');
+  return K38_GLYPH.reduce((x, [re, to]) => x.replace(re, to), t).trim();
+};
+
+const ksw38: Site = {
+  name: '38ksw',
+  match: (u) => /38ksw\.com/.test(u),
+  contentSelector: '#chaptercontent',
+  async extract(page) {
+    const url = page.url();
+    const [, book = 'unknown', chapterId = String(Date.now())] = url.match(/\/(\d+)\/(\d+)(?:_\d+)?\.html/) ?? [];
+    const data = await page.evaluate(async () => {
+      const grab = (d: Document) => ({
+        info: d.querySelector('#chaptercontent .chapter-page-info')?.textContent?.trim() ?? '',
+        paras: [...d.querySelectorAll('#chaptercontent > p:not(.chapter-page-info)')].map((p) => p.textContent ?? ''),
+        next: d.querySelector<HTMLAnchorElement>('#pt_next'),
+      });
+      let cur = grab(document);
+      const title = cur.info.replace(/（\d+\s*\/\s*\d+）$/, '').trim();
+      const paras = [...cur.paras];
+      for (let i = 0; i < 20 && cur.next?.textContent?.includes('下一页'); i++) {
+        const href = new URL(cur.next.getAttribute('href')!, location.href).href;
+        const doc = new DOMParser().parseFromString(await (await fetch(href)).text(), 'text/html');
+        cur = grab(doc);
+        paras.push(...cur.paras);
+      }
+      const nx = cur.next?.textContent?.includes('下一章') ? new URL(cur.next.getAttribute('href')!, location.href).href : null;
+      return { title, paras, next: nx, bookTitle: document.querySelector('header .title')?.textContent?.trim() ?? '' };
+    });
+    return {
+      bookId: `k38-${book}`, chapterId, bookTitle: data.bookTitle, title: data.title,
+      paragraphs: data.paras.map(cleanK38).filter((s) => s && s !== data.title),
+      nextUrl: data.next,
+    };
+  },
+  ownsBook: (id) => id.startsWith('k38-'),
+  // สารบัญแบ่งหน้าละ 50 บท (/<เรื่อง>/, /<เรื่อง>/2/ …) ; ส่วนหัวหน้าแรกมี "最新章节" ซ้ำ → เก็บตามเลข 第N章
+  // กับดัก: ทุกบทที่ 5,10,15… ลิงก์ในสารบัญชี้ไปบทก่อนหน้า (บท 5 → รหัสบท 4) — รหัสจริงอยู่ที่ปุ่ม "下一章" หน้าสุดท้ายของบทก่อน
+  async toc(page, bookId) {
+    const id = bookId.replace(/^k38-/, '');
+    const byNo = new Map<number, { cid: string; title: string }>();
+    for (let p = 1; p < 200; p++) {
+      await page.goto(`https://www.38ksw.com/${id}/${p > 1 ? `${p}/` : ''}`, { waitUntil: 'domcontentloaded' });
+      const links: { cid: string; title: string }[] = await page.evaluate((bid: string) =>
+        [...document.querySelectorAll<HTMLAnchorElement>(`a[href^="/${bid}/"]`)].flatMap((a) => {
+          const cid = a.getAttribute('href')!.match(/\/(\d+)\.html$/)?.[1];
+          return cid ? [{ cid, title: a.textContent?.trim() ?? '' }] : [];
+        }), id);
+      const before = byNo.size;
+      for (const l of links) {
+        const no = Number(l.title.match(/第\s*(\d+)\s*章/)?.[1] ?? NaN);
+        if (no > 0 && !byNo.has(no)) byNo.set(no, l);
+      }
+      if (byNo.size === before) break; // หน้าเกินสุดท้าย → เว็บส่งหน้าเดิม/ว่าง
+    }
+    const nos = [...byNo.keys()].sort((a, b) => a - b);
+    for (const no of nos) {
+      const prev = byNo.get(no - 1);
+      if (!prev || prev.cid !== byNo.get(no)!.cid) continue;
+      // ไล่หน้าของบทก่อนจนถึงหน้าสุดท้าย แล้วอ่านรหัสจากปุ่ม 下一章
+      let url = `https://www.38ksw.com/${id}/${prev.cid}.html`;
+      for (let i = 0; i < 20; i++) {
+        await page.goto(url, { waitUntil: 'domcontentloaded' });
+        const nx = await page.evaluate(() => {
+          const a = document.querySelector<HTMLAnchorElement>('#pt_next');
+          return { text: a?.textContent ?? '', href: a?.getAttribute('href') ?? '' };
+        });
+        if (nx.text.includes('下一页')) { url = new URL(nx.href, url).href; continue; }
+        const cid = nx.text.includes('下一章') ? nx.href.match(/\/(\d+)\.html$/)?.[1] : undefined;
+        if (cid) byNo.get(no)!.cid = cid;
+        break;
+      }
+    }
+    return nos.map((no) => { const { cid, title } = byNo.get(no)!; return { cid, title, url: `https://www.38ksw.com/${id}/${cid}.html` }; });
+  },
 };
 
 // fallback: เว็บที่ยังไม่มี adapter — เอา block ข้อความที่ยาวที่สุด
@@ -95,5 +215,6 @@ const generic: Site = {
   },
 };
 
-export const SITES: Site[] = [shuba69, generic];
+export const SITES: Site[] = [shuba69, ksw38, generic];
+export const siteForBook = (bookId: string) => SITES.find((s) => s.ownsBook?.(bookId));
 export const siteFor = (url: string) => SITES.find((s) => s.match(url))!;

@@ -6,7 +6,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { HttpPage } from './http-page.ts';
-import { siteFor } from './sites.ts';
+import { siteFor, siteForBook } from './sites.ts';
 
 const argv = process.argv.slice(2);
 const opt = (k: string) => { const i = argv.indexOf(k); return i >= 0 ? argv[i + 1] : undefined; };
@@ -16,28 +16,18 @@ const DIR = join(import.meta.dirname, 'library', book);
 const RAW = join(DIR, 'raw');
 mkdirSync(RAW, { recursive: true });
 
-// สารบัญ 69shuba: ลิงก์ /txt/<เรื่อง>/<รหัสบท> ทุกบท — รหัสบทเรียงตามลำดับที่ลง (สารบัญแสดงล่าสุดก่อน จึงต้องเรียงเอง)
-const toc = new HttpPage();
-await toc.goto(`https://www.69shuba.com/book/${book}/`, { waitUntil: 'domcontentloaded' });
-const links: { cid: string; title: string }[] = await toc.evaluate((id: string) => {
-  const seen = new Set<string>();
-  return [...document.querySelectorAll<HTMLAnchorElement>(`a[href*="/txt/${id}/"]`)].flatMap((a) => {
-    const cid = a.getAttribute('href')?.match(/\/txt\/\d+\/(\d+)/)?.[1];
-    if (!cid || seen.has(cid)) return [];
-    seen.add(cid);
-    return [{ cid, title: a.textContent?.trim() ?? '' }];
-  });
-}, book);
-links.sort((a, b) => Number(a.cid) - Number(b.cid));
+// สารบัญจาก adapter ของเว็บเจ้าของเรื่อง (เลขล้วน = 69shuba, k38-… = 38看书) — เรียงตามลำดับบทแล้ว
+const site = siteForBook(book) ?? process.exit(console.error(`ไม่รู้ว่าเรื่อง ${book} เป็นของเว็บไหน`) ?? 1);
+const links = await site.toc!(new HttpPage(), book);
 
 const prog = existsSync(join(DIR, 'progress.json')) ? JSON.parse(readFileSync(join(DIR, 'progress.json'), 'utf8')) : { order: [] };
 // --chapters a-b: ดึงบทที่แปลไปแล้วซ้ำ (เลขบทตาม progress.order) เพื่อแปลใหม่ — ไม่แตะ index.json
 const range = opt('--chapters')?.split('-').map(Number);
 const after = opt('--from') ?? prog.order.at(-1);
-const start = after ? links.findIndex((l) => Number(l.cid) > Number(after)) : 0;
+const start = after ? links.findIndex((l) => l.cid === after) + 1 : 0;
 const todo = range
-  ? (prog.order as string[]).slice(range[0] - 1, range[1]).map((cid) => ({ cid, title: links.find((l) => l.cid === cid)?.title ?? '' }))
-  : start < 0 ? [] : links.slice(start);
+  ? (prog.order as string[]).flatMap((cid) => links.filter((l) => l.cid === cid)).slice(range[0] - 1, range[1])
+  : after && start === 0 ? [] : links.slice(start);
 if (!range) writeFileSync(join(RAW, 'index.json'), JSON.stringify({ at: Date.now(), after, chapters: todo }, null, 1));
 console.log(`สารบัญ ${links.length} บท · ต้องดึง ${todo.length} บท (หลังรหัส ${after ?? '-'})`);
 
@@ -46,7 +36,7 @@ const queue = todo.filter((l) => !existsSync(join(RAW, `${l.cid}.json`)));
 async function worker() {
   const page = new HttpPage();
   for (let l = queue.shift(); l; l = queue.shift()) {
-    const url = `https://www.69shuba.com/txt/${book}/${l.cid}`;
+    const url = l.url;
     let ok = false;
     for (let attempt = 1; attempt <= 3 && !ok; attempt++) {
       try {
