@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { spawn } from 'node:child_process';
 import { mkdirSync } from 'node:fs';
-import { merge, type Glossary } from './glossary.ts';
+import { emptyGlossary, merge, type Glossary } from './glossary.ts';
 
 const argv = process.argv.slice(2);
 const opt = (k: string) => { const i = argv.indexOf(k); return i >= 0 ? argv[i + 1] : undefined; };
@@ -19,7 +19,8 @@ const ROOT = import.meta.dirname;
 const DIR = join(ROOT, 'library', book);
 const OUT = join(DIR, 'terms-candidates.json');
 const gPath = join(DIR, 'glossary.json');
-const g: Glossary = JSON.parse(readFileSync(gPath, 'utf8'));
+// เรื่องใหม่ยังไม่มีคลัง → เริ่มจากคลังว่าง
+const g: Glossary = existsSync(gPath) ? JSON.parse(readFileSync(gPath, 'utf8')) : emptyGlossary();
 
 type Cand = { zh: string; th: string; kind: 'person' | 'term'; gender?: string; role?: string; first: number; seen: number; alt?: string[] };
 
@@ -44,7 +45,14 @@ if (argv.includes('--harmonize')) {
 2) ชื่อไทยห้ามซ้ำกับชื่อของคำจีนอื่น (ถ้าชน ให้ถอดเสียงให้ต่างแต่ยังถูกหลักจีนกลาง เช่น 无心 = อู๋ซิน → อู๋ซินไร้ใจ ไม่ได้ ให้ใช้ถอดเสียงที่ต่าง เช่น อู๋ซิ่น)
 3) ถอดเสียงชื่อคนให้ถูกหลัก ; แปลศัพท์ให้เป็นภาษาไทยที่เป็นธรรมชาติ ไม่มีอักษรจีน/อังกฤษ
 ตอบ JSON อย่างเดียว เฉพาะคำใหม่ที่ต้องแก้: {"fix":{"<คำจีน>":"<คำแปลใหม่>"}}`;
-  const out = await (async () => {
+  // --provider codex: แพ็กเกจ ChatGPT ในเครื่อง (ไม่ใช้ API key)
+  const out = opt('--provider') === 'codex' ? await runCodex(`ตอบเป็นข้อความ JSON อย่างเดียว ห้ามเรียกเครื่องมือหรือคำสั่งใดๆ
+
+===== SYSTEM =====
+${sys}
+
+===== USER =====
+${user}`, opt('--model') ?? 'gpt-5.6-luna') : await (async () => {
     const res = await fetch('https://api.openai.com/v1/chat/completions', {
       method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${process.env.OPENAI_API_KEY}` },
       body: JSON.stringify({ model: opt('--model') ?? 'gpt-5.6-luna', messages: [{ role: 'system', content: sys }, { role: 'user', content: user }], temperature: 0.1, reasoning_effort: 'none', max_completion_tokens: 16000, response_format: { type: 'json_object' } }),
@@ -101,13 +109,21 @@ const MODEL = opt('--model') ?? 'gpt-5.6-luna';
 // --provider codex: ใช้ `codex exec` (แพ็กเกจ ChatGPT ในเครื่อง ไม่ใช้ API key)
 const CODEX = opt('--provider') === 'codex';
 const KEY = CODEX ? '' : process.env.OPENAI_API_KEY ?? process.exit(console.error('ไม่พบ OPENAI_API_KEY') ?? 1);
-let seq = 0;
 async function askCodex(user: string): Promise<string> {
+  return runCodex(`ตอบเป็นข้อความ JSON อย่างเดียว ห้ามเรียกเครื่องมือหรือคำสั่งใดๆ
+
+===== SYSTEM =====
+${SYSTEM}
+
+===== USER =====
+${user}`, MODEL);
+}
+// function declaration (hoist) — --harmonize เรียกก่อนบรรทัดที่ประกาศ const ด้านบน จึงห้ามอ้างตัวแปร top-level
+async function runCodex(prompt: string, model: string): Promise<string> {
   const dir = join(tmpdir(), 'nr-codex'); mkdirSync(dir, { recursive: true });
-  const out = join(dir, `terms-${process.pid}-${++seq}.txt`);
-  const prompt = `ตอบเป็นข้อความ JSON อย่างเดียว ห้ามเรียกเครื่องมือหรือคำสั่งใดๆ\n\n===== SYSTEM =====\n${SYSTEM}\n\n===== USER =====\n${user}`;
+  const out = join(dir, `terms-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.txt`);
   await new Promise<void>((res) => {
-    const c = spawn(process.platform === 'win32' ? 'codex.cmd' : 'codex', ['exec', '--skip-git-repo-check', '--ephemeral', '--ignore-user-config', '--ignore-rules', '-s', 'read-only', '-m', MODEL, '-o', out, '-'], { cwd: dir, shell: process.platform === 'win32', windowsHide: true });
+    const c = spawn(process.platform === 'win32' ? 'codex.cmd' : 'codex', ['exec', '--skip-git-repo-check', '--ephemeral', '--ignore-user-config', '--ignore-rules', '-s', 'read-only', '-m', model, '-o', out, '-'], { cwd: dir, shell: process.platform === 'win32', windowsHide: true });
     c.stdout.resume(); c.stderr.resume();
     const t = setTimeout(() => c.kill(), 8 * 60_000);
     c.on('close', () => { clearTimeout(t); res(); });
