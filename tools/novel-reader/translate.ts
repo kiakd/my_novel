@@ -1296,6 +1296,10 @@ if (flag('--raw')) {
   const worker = async () => {
     for (let x = queue.shift(); x; x = queue.shift()) {
       const r = readJson<{ url: string; title: string; paragraphs: string[] }>(rawOf(x.cid), { url: '', title: '', paragraphs: [] });
+      // 69shuba บางเรื่อง: ชื่อบท "1.第1章 方缘" แต่ย่อหน้าแรกเป็น "第1章 方缘" ซ้ำ → ตัดทิ้ง (ไม่งั้นชื่อบทโผล่สองครั้ง)
+      const bare = (s: string) => s.replace(/^\d+[.、]\s*/, '').trim();
+      if (r.paragraphs.length > 1 && bare(r.paragraphs[0]) === bare(r.title)) r.paragraphs = r.paragraphs.slice(1);
+      r.title = bare(r.title) || r.title;
       const ctx = { book: id, ch: x.n, mode: 'raw' };
       try {
         const dp = await CTX_ALS.run(ctx, () => draftChapter(r, g));

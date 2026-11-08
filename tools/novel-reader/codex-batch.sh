@@ -2,12 +2,12 @@
 # แปลด้วย Codex (แพ็กเกจ ChatGPT ในเครื่องนี้ ไม่ใช้ API key) ทีละชุด 50 บท → อัปขึ้น VPS + สร้างหน้าอ่านใหม่ แล้วทำชุดถัดไปเอง
 # ต้องมี library/<เรื่อง>/raw/ (prefetch.ts บน VPS แล้วดึงลงมา) + glossary.json + progress.json ล่าสุดจาก VPS
 #
-#   bash codex-batch.sh <บทเริ่ม> <บทสุดท้าย> [workers=6] [เรื่อง=45305]
+#   bash codex-batch.sh <บทเริ่ม> <บทสุดท้าย> [workers=6] [เรื่อง=45305] [บทต่อชุด=50]
 #   ดูความคืบหน้า: tail -f logs/codex-batch.log
 # บทที่ล้มเหลว (codex ค้าง/โควตาหมด) ลองซ้ำในชุดเดียวกันสูงสุด 3 รอบ ; ยังไม่ครบ → ไปชุดถัดไป แล้วเก็บตกตอนจบ
 set -u
 cd "$(dirname "$0")"
-FROM=$1; TO=$2; W=${3:-6}; BOOK=${4:-45305}
+FROM=$1; TO=$2; W=${3:-6}; BOOK=${4:-45305}; CH=${5:-50}
 SSH=${NR_SSH:-novel}; DIR=/opt/novel-reader
 LIBB=library/$BOOK
 mkdir -p logs
@@ -42,9 +42,9 @@ set -a; . /etc/novel-reader.env; set +a; /opt/node/bin/node translate.ts --raw -
     && log "อัปขึ้นเซิร์ฟแล้ว บท $a-$b (อ่านได้ที่หน้าเว็บ)"
 }
 
-log "เริ่ม: บท $FROM-$TO · ครั้งละ $W บท · ชุดละ 50"
-for ((s=FROM; s<=TO; s+=50)); do
-  e=$((s+49)); [ $e -gt $TO ] && e=$TO
+log "เริ่ม: บท $FROM-$TO · ครั้งละ $W บท · ชุดละ $CH"
+for ((s=FROM; s<=TO; s+=CH)); do
+  e=$((s+CH-1)); [ $e -gt $TO ] && e=$TO
   for try in 1 2 3; do
     node translate.ts --raw --provider codex --book "$BOOK" --range "$s-$e" --workers "$W" >> logs/codex-batch.log 2>&1
     m=$(missing "$s" "$e")
