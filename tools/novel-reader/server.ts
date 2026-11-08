@@ -73,6 +73,55 @@ function chapterCount(id: string): number {
 }
 const headOf = (f: string) => readFileSync(f, 'utf8').split('\n', 1)[0].replace(/^#\s*/, '').trim();
 
+// ---------- โปเกมอนในหน้าอ่าน (เรื่องที่ glossary.json มี "refs": ["pokemon"]) ----------
+// ชื่อไทยทางการจาก ref/pokemon.json → ครั้งแรกในตอนแตะดูรูปได้ ; ตัวที่ไม่โผล่มา PK_GAP ตอน (หรือครั้งแรกของเรื่อง) ติด "!"
+type PkInfo = { no: number; th: string; en: string; zhs: string; types: string[]; genus_th?: string; abilities?: { th?: string; en?: string }[]; img: string };
+const PK_GAP = 10;
+let pkRef: { list: PkInfo[]; re: RegExp | null; byTh: Map<string, PkInfo> } | null = null;
+function pokemonRef() {
+  if (pkRef) return pkRef;
+  const f = join(ROOT, 'ref', 'pokemon.json');
+  const list: PkInfo[] = existsSync(f) ? JSON.parse(readFileSync(f, 'utf8')).pokemon.filter((p: PkInfo) => p.th && p.th.length >= 3) : [];
+  const names = [...new Set(list.map((p) => p.th))].sort((a, b) => b.length - a.length);
+  const reEsc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  // ชื่อไทยไม่มีเว้นวรรคคั่นคำ → จับแบบยาวสุดก่อน ; ห้ามมีอักษรไทยประกอบ (สระ/วรรณยุกต์) ต่อท้าย กันตัดกลางพยางค์
+  const re = names.length ? new RegExp(`(${names.map(reEsc).join('|')})(?![\\u0E31\\u0E34-\\u0E3A\\u0E47-\\u0E4E])`, 'g') : null;
+  return (pkRef = { list, re, byTh: new Map(list.map((p) => [p.th, p])) });
+}
+const pkBooks = new Map<string, boolean>();
+function bookHasPokemon(id: string): boolean {
+  if (!pkBooks.has(id)) {
+    try { pkBooks.set(id, !!JSON.parse(readFileSync(join(LIB, id, 'glossary.json'), 'utf8')).refs?.includes('pokemon')); } catch { pkBooks.set(id, false); }
+  }
+  return pkBooks.get(id)!;
+}
+// ตอนที่แต่ละตัวโผล่ (สแกนบทไทยทั้งเรื่องครั้งเดียว แล้วเติมตอนใหม่ตามจำนวนตอนที่เพิ่ม)
+const pkSeen = new Map<string, { upto: number; at: Map<number, number[]> }>();
+function pokemonSeen(id: string, count: number) {
+  const { re, byTh } = pokemonRef();
+  const s = pkSeen.get(id) ?? { upto: 0, at: new Map<number, number[]>() };
+  for (let n = s.upto + 1; n <= count && re; n++) {
+    const t = readFileSync(chFile(id, n), 'utf8').split(NOTES_MARK)[0];
+    for (const m of new Set([...t.matchAll(re)].map((x) => x[1]))) { const no = byTh.get(m)!.no; s.at.set(no, [...(s.at.get(no) ?? []), n]); }
+  }
+  s.upto = Math.max(s.upto, count);
+  pkSeen.set(id, s);
+  return s;
+}
+// ใส่แท็กในย่อหน้า (ข้อความ esc แล้ว) — เฉพาะครั้งแรกของตอน ; first = ชุดชื่อที่ติดแท็กไปแล้วในตอนนี้
+function tagPokemon(html: string, n: number, first: Set<number>, seen: { at: Map<number, number[]> }) {
+  const { re, byTh } = pokemonRef();
+  if (!re) return html;
+  return html.replace(re, (name) => {
+    const p = byTh.get(name)!;
+    if (first.has(p.no)) return name;
+    first.add(p.no);
+    const prev = (seen.at.get(p.no) ?? []).filter((x) => x < n).at(-1);
+    const rare = !prev || n - prev > PK_GAP;
+    return `<span class="pk" data-pk="${p.no}">${name}${rare ? '<sup class="pkn">!</sup>' : ''}</span>`;
+  });
+}
+
 function ago(t: number) {
   const m = Math.round((Date.now() - t) / 60000);
   if (m < 1) return 'เมื่อสักครู่';
@@ -384,6 +433,11 @@ div.zh{border-left:3px solid var(--line);padding-left:10px;margin-bottom:1em}
 .ut th,.ut td{padding:8px 10px;text-align:right;border-bottom:1px solid var(--line);font-variant-numeric:tabular-nums}
 .ut th{color:var(--mut);font-weight:500}.ut td:first-child,.ut th:first-child{text-align:left;position:sticky;left:0;background:var(--card)}
 /* หมายเหตุสำนวน: เลขยกกำลังขยายพื้นที่แตะ, รายการท้ายบท */
+.pk{text-decoration:underline dotted var(--acc);text-underline-offset:3px;cursor:pointer}
+.pkn{color:#fff;background:var(--acc);border-radius:8px;font-size:.6em;font-weight:700;padding:0 5px;margin-left:2px;line-height:0;vertical-align:super}
+.pkc{text-align:center}.pkc img{width:min(220px,60vw);aspect-ratio:1;object-fit:contain;display:block;margin:0 auto 6px}
+.pkc h3 small{color:var(--mut);font-weight:400;font-size:.7em}.pkm{color:var(--mut);font-size:15px;margin:4px 0}
+.pkt{display:flex;gap:6px;justify-content:center;margin:8px 0}.pkt span{border:1px solid var(--line);border-radius:12px;padding:1px 10px;font-size:14px}
 sup.fn{line-height:0}
 sup.fn a{color:var(--acc);font-weight:600;font-size:.72em;padding:6px 4px;margin:-6px -2px}
 .notes{margin-top:40px;padding-top:12px;border-top:1px solid var(--line)}
@@ -612,6 +666,18 @@ if(ch){
     var a=e.target.closest('[data-fn]');if(!a)return;e.preventDefault();e.stopPropagation();
     var d=document.getElementById('fn'+a.dataset.fn);
     show('<h3>หมายเหตุ '+esc(a.dataset.fn)+'</h3><p>'+esc(d?d.querySelector('span').textContent:'')+'</p><div class="btns"><button class="btn" data-x>ปิด</button></div>');
+  },true);
+  // แตะชื่อโปเกมอน (ครั้งแรกในตอน) = เด้งรูป+ข้อมูลจากคลัง ref/pokemon.json — โหมดแก้ไขปล่อยให้เลือกย่อหน้าตามปกติ
+  var pkEl=$('#pkdata'),PK=pkEl?JSON.parse(pkEl.textContent):null;
+  if(PK)ch.addEventListener('click',function(e){
+    var s=e.target.closest('.pk');if(!s||root.classList.contains('editing'))return;e.preventDefault();e.stopPropagation();
+    var p=PK[s.dataset.pk];if(!p)return;
+    show('<div class="pkc"><img src="'+esc(p.img)+'" alt="" onerror="this.remove()"><h3>'+esc(p.th)+' <small>#'+String(s.dataset.pk).padStart(4,'0')+'</small></h3>'
+      +'<div class="pkm">'+esc(p.en)+' · '+esc(p.zhs)+'</div>'
+      +'<div class="pkt">'+p.types.map(function(t){return '<span>'+esc(t)+'</span>'}).join('')+'</div>'
+      +(p.genus?'<div class="pkm">'+esc(p.genus)+'</div>':'')
+      +(p.ab.length?'<div class="pkm">คุณสมบัติพิเศษ: '+p.ab.map(esc).join(', ')+'</div>':'')
+      +'</div><div class="btns"><button class="btn" data-x>ปิด</button></div>');
   },true);
   // แตะกลางจอ = เปิด/ปิดแถบ; โหมดแก้ไข = แตะย่อหน้าเพื่อเลือก/เลิกเลือก
   ch.addEventListener('click',function(e){
@@ -978,7 +1044,8 @@ function chapterPage(id: string, n: number) {
   let k = 0;
   // [^n] → เลขยกกำลัง แตะแล้วเด้งคำอธิบาย (ไม่กระโดดไปท้ายบท)
   const fn = (s: string) => s.replace(/\[\^(\d+)\]/g, (_, d) => (th.notes.has(Number(d)) ? `<sup class="fn"><a href="#fn${d}" data-fn="${d}">${d}</a></sup>` : ''));
-  const tp = (l: string) => `<p id="p${++k}">${fn(esc(l))}</p>`;
+  const pk = bookHasPokemon(id) ? { first: new Set<number>(), seen: pokemonSeen(id, count) } : null;
+  const tp = (l: string) => `<p id="p${++k}">${fn(pk ? tagPokemon(esc(l), n, pk.first, pk.seen) : esc(l))}</p>`;
   const notes = th.notes.size
     ? `<section class="notes"><h3>หมายเหตุ</h3>${[...th.notes].map(([d, t]) => `<div class="fnote" id="fn${d}"><b>${d}</b><span>${esc(t)}</span></div>`).join('')}</section>`
     : '';
@@ -988,6 +1055,10 @@ function chapterPage(id: string, n: number) {
     if (zc.length === tc.length) return tc.map((l, j) => `${tp(l)}<p class="zh">${esc(zc[j])}</p>`).join('');
     return tc.map(tp).join('') + (zc.length ? `<div class="zh">${zc.map((l) => `<p>${esc(l)}</p>`).join('')}</div>` : '');
   }).join('');
+  // ข้อมูลโปเกมอนเฉพาะตัวที่ติดแท็กในตอนนี้ (แตะชื่อ → เด้งรูป)
+  const pkData = pk?.first.size
+    ? `<script type="application/json" id="pkdata">${JSON.stringify(Object.fromEntries(pokemonRef().list.filter((p) => pk.first.has(p.no)).map((p) => [p.no, { th: p.th, en: p.en, zhs: p.zhs, types: p.types, genus: p.genus_th, ab: (p.abilities ?? []).map((a) => a.th || a.en).filter(Boolean), img: p.img }]))).replace(/</g, '\\u003c')}</script>`
+    : '';
   const prev = n > 1 ? `/b/${id}/${n - 1}` : '';
   const next = n < count ? `/b/${id}/${n + 1}` : '';
   const nextBtn = next ? `<a class="btn pri" href="${next}">ตอนถัดไป ›</a>` : isAdmin() ? `<button class="btn pri" data-gen="${id}" data-title="${esc(name)}">＋ สร้างตอนใหม่</button>` : '<button class="btn" disabled>ตอนล่าสุดแล้ว</button>';
@@ -999,7 +1070,7 @@ ${notes}
 <div class="endnav">${prev ? `<a class="btn" href="${prev}">‹ ตอนก่อน</a>` : ''}${nextBtn}</div></main>
 <nav class="bot"><div class="wrap">${prev ? `<a class="btn" href="${prev}">‹ ก่อน</a>` : '<button class="btn" disabled>‹ ก่อน</button>'}<a class="btn" href="/b/${id}">สารบัญ</a>${next ? `<a class="btn" href="${next}">ถัดไป ›</a>` : '<button class="btn" disabled>ถัดไป ›</button>'}</div></nav>
 ${isAdmin() ? '<div class="selbar" id="edbar"><div class="wrap"><div class="cnt" id="edc"></div><div class="btns"><button class="btn" id="edx">ออกโหมดแก้ไข</button><button class="btn pri" id="eds">🤖 ส่งให้ AI แก้</button></div></div></div>' : ''}
-<div class="sheet" id="sheet" data-book="${id}" data-n="${n}"></div>`);
+<div class="sheet" id="sheet" data-book="${id}" data-n="${n}"></div>${pkData}`);
 }
 
 // ---------- http ----------

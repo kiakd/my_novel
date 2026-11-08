@@ -123,7 +123,7 @@ async function runCodex(prompt: string, model: string): Promise<string> {
   const dir = join(tmpdir(), 'nr-codex'); mkdirSync(dir, { recursive: true });
   const out = join(dir, `terms-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.txt`);
   await new Promise<void>((res) => {
-    const c = spawn(process.platform === 'win32' ? 'codex.cmd' : 'codex', ['exec', '--skip-git-repo-check', '--ephemeral', '--ignore-user-config', '--ignore-rules', '-s', 'read-only', '-m', model, '-o', out, '-'], { cwd: dir, shell: process.platform === 'win32', windowsHide: true });
+    const c = spawn(process.platform === 'win32' ? 'codex.cmd' : 'codex', ['exec', '--skip-git-repo-check', '--ephemeral', '--ignore-user-config', '--ignore-rules', '-s', 'read-only', '-m', model, ...(process.env.NR_CODEX_EFFORT ? ['-c', `model_reasoning_effort=${process.env.NR_CODEX_EFFORT}`] : []), '-o', out, '-'], { cwd: dir, shell: process.platform === 'win32', windowsHide: true });
     c.stdout.resume(); c.stderr.resume();
     const t = setTimeout(() => c.kill(), 8 * 60_000);
     c.on('close', () => { clearTimeout(t); res(); });

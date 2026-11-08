@@ -85,6 +85,41 @@ const bookDir = (id: string) => join(LIB, id);
 const readJson = <T>(p: string, d: T): T => (existsSync(p) ? JSON.parse(readFileSync(p, 'utf8')) : d);
 // คลังความหมายคำกลาง (ทุกเรื่อง) — โตขึ้นจากผลตรวจ ; เรื่องไหนต่างก็ทับได้ที่ glossary.json → senses
 const SENSES = readJson<Record<string, string>>(join(ROOT, 'senses.json'), {});
+// คลังอ้างอิงโลกเรื่อง (ref/<ชื่อ>.json) — เปิดต่อเรื่องที่ glossary.json → "refs": ["pokemon"]
+// ส่งเฉพาะชื่อที่โผล่ในข้อความ (ยาวสุดก่อน กันชื่อสั้นที่อยู่ในชื่อยาวโผล่ซ้ำ) ; ท่า/ไอเท็มใช้ชื่ออังกฤษ (ผู้ใช้เลือก — ชื่อไทยแปลเองสับสน)
+type RefEntry = { zh: string; th: string; kind: string };
+const REFS = new Map<string, RefEntry[]>();
+function refEntries(name: string): RefEntry[] {
+  if (REFS.has(name)) return REFS.get(name)!;
+  const d = readJson<any>(join(ROOT, 'ref', `${name}.json`), null);
+  const seen = new Set<string>(), out: RefEntry[] = [];
+  const put = (zh: string | undefined, th: string | undefined, kind: string) => { if (zh && th && zh.length >= 2 && !seen.has(zh)) { seen.add(zh); out.push({ zh, th, kind }); } };
+  if (d) {
+    for (const p of d.pokemon ?? []) for (const zh of [p.zhs, p.zht]) put(zh, p.th || p.en, 'โปเกมอน');
+    for (const t of d.types ?? []) for (const suf of ['系', '属性']) put(t.zhs + suf, `ประเภท${t.th}`, 'ประเภท');
+    for (const m of d.moves ?? []) for (const zh of [m.zhs, m.zht]) put(zh, m.en, 'ท่า');
+    for (const a of d.abilities ?? []) put(a.zhs, a.th || a.en, 'คุณสมบัติพิเศษ');
+    for (const i of d.items ?? []) put(i.zhs, i.en, 'ไอเท็ม');
+  }
+  out.sort((a, b) => b.zh.length - a.zh.length);
+  REFS.set(name, out);
+  return out;
+}
+function refNote(g: Glossary, text: string): string {
+  if (!g.refs?.length) return '';
+  let rest = text;
+  const hit: RefEntry[] = [];
+  for (const name of g.refs) for (const e of refEntries(name)) {
+    if (hit.length >= 60) break;
+    if (g.terms[e.zh] || g.characters[e.zh] || !rest.includes(e.zh)) continue;
+    // ท่าชื่อ 2 ตัวอักษรมักเป็นคำธรรมดา (睡觉 = นอน ไม่ใช่ Rest) → ส่งเฉพาะเมื่อมีบริบทสั่งท่า
+    if (e.kind === 'ท่า' && e.zh.length <= 2 && !new RegExp(`(使用|用出|施展|发动|学会|习得|招式|技能|绝招)[^。，！？\\n]{0,4}${e.zh}|${e.zh}[！!]`).test(rest)) continue;
+    hit.push(e);
+    rest = rest.split(e.zh).join('|');
+  }
+  if (!hit.length) return '';
+  return `ชื่อเฉพาะในโลกโปเกมอนที่พบในต้นฉบับนี้ (อ้างอิงทางการ) — เมื่อคำนั้นหมายถึงโปเกมอน/ท่า/คุณสมบัติพิเศษ/ไอเท็ม ให้ใช้ชื่อตามนี้ทุกครั้ง ; ท่าและไอเท็มเขียนเป็นภาษาอังกฤษตามนี้ ห้ามแปลหรือทับศัพท์เป็นไทย ; ถ้าเป็นคำธรรมดาในบริบทอื่น (ไม่ใช่ชื่อท่า/ไอเท็ม) แปลตามปกติ:\n${hit.map((e) => `- ${e.zh} (${e.kind}) = ${e.th}`).join('\n')}\n\n`;
+}
 // เชิงอรรถต่อบท — ผู้ตรวจลบเชิงอรรถทิ้งราว 2 อัน/บท (เกือบทั้งหมดที่ใส่) → เหลือ 1 ; NR_MAX_NOTES ปรับได้
 const MAX_NOTES = Number(process.env.NR_MAX_NOTES ?? 1);
 // GLOSSARY ที่ส่งในคำขอ: NR_SLIM=1 ตัดช่องที่ซ้ำกับรายการสรรพนามบังคับ (self/called/pronouns) และช่องยาวที่ไม่ช่วยแปล (relations/locked)
@@ -224,11 +259,13 @@ function trace(stage: string, system: string, user: string, out: string, meta: R
 // รันในโฟลเดอร์ว่าง + read-only — โมเดลไม่มีอะไรให้อ่าน/แก้ ตอบเป็นข้อความอย่างเดียว
 const CODEX_DIR = join(tmpdir(), 'nr-codex');
 let codexSeq = 0;
+// ระดับการคิดของ codex: NR_CODEX_EFFORT (low|medium|high|xhigh) หรือ --thinking low|high|max (max = xhigh)
+const CODEX_EFFORT = process.env.NR_CODEX_EFFORT || (THINKING === 'max' ? 'xhigh' : THINKING);
 async function codexChat(system: string, user: string): Promise<{ text: string; tokens: number }> {
   mkdirSync(CODEX_DIR, { recursive: true });
   const out = join(CODEX_DIR, `out-${process.pid}-${++codexSeq}.txt`);
   const prompt = `ทำงานนี้โดยตอบเป็นข้อความเท่านั้น ห้ามเรียกเครื่องมือ ห้ามรันคำสั่ง ห้ามอ่านหรือแก้ไฟล์ — คำตอบทั้งหมดต้องเป็นผลลัพธ์ตามรูปแบบที่ SYSTEM กำหนด\n\n===== SYSTEM =====\n${system}\n\n===== USER =====\n${user}`;
-  const args = ['exec', '--skip-git-repo-check', '--ephemeral', '--ignore-user-config', '--ignore-rules', '-s', 'read-only', '-m', MODEL, '-o', out, '-'];
+  const args = ['exec', '--skip-git-repo-check', '--ephemeral', '--ignore-user-config', '--ignore-rules', '-s', 'read-only', '-m', MODEL, ...(CODEX_EFFORT ? ['-c', `model_reasoning_effort=${CODEX_EFFORT}`] : []), '-o', out, '-'];
   const { code, err } = await new Promise<{ code: number; err: string }>((res) => {
     const c = spawn(process.platform === 'win32' ? 'codex.cmd' : 'codex', args, { cwd: CODEX_DIR, shell: process.platform === 'win32', windowsHide: true });
     let err = '';
@@ -452,7 +489,7 @@ async function polish(draft: string, source: string, g: Glossary, hasTitle = fal
   // ต้นฉบับมีเลขเดียวกับร่างเมื่อย่อหน้าเท่ากัน → โมเดลเทียบได้ทีละย่อหน้า
   const dParas = paraLines(draft);
   const aligned = paraLines(source).length === dParas.length;
-  const out = await chat(POLISH_SYSTEM + PROFILE, `${note}${pronounRules(rel)}GLOSSARY:\n${glossaryJson(rel)}\n\nต้นฉบับ${aligned ? ' (เลขย่อหน้าตรงกับร่าง)' : ''}:\n${aligned ? numberParas(source) : source}\n\nร่างคำแปล:\n${numberParas(draft)}`, 0.45, 'polish');
+  const out = await chat(POLISH_SYSTEM + PROFILE, `${note}${pronounRules(rel)}GLOSSARY:\n${glossaryJson(rel)}\n\n${refNote(g, source)}ต้นฉบับ${aligned ? ' (เลขย่อหน้าตรงกับร่าง)' : ''}:\n${aligned ? numberParas(source) : source}\n\nร่างคำแปล:\n${numberParas(draft)}`, 0.45, 'polish');
   const edits = parseNumbered(out.trim().replace(/^=== TRANSLATION ===\s*/, ''), dParas.length).got;
   const srcParas = paraLines(source);
   const q = (s: string) => (s.match(/[?？]/g) ?? []).length;
@@ -537,7 +574,7 @@ async function translateChunk(text: string, g: Glossary, title: string, prev?: s
   text = normalizeZhNumbers(text); // 8000万 → 80,000,000 ก่อนแปล (โมเดลแปลงหลักพลาดบ่อย) — ไฟล์ .zh.md ที่บันทึกยังเป็นต้นฉบับเดิม
   const ctx = relevant(g, text + title);
   const before = tailOf(prev);
-  const user = `${pronounRules(ctx)}GLOSSARY ปัจจุบัน:\n${glossaryJson(ctx)}\n\n${sensesNote(SENSES, g, text)}บท: ${title}\n\n${hasTitle ? TITLE_NOTE + '\n\n' : ''}${before ? `ช่วงก่อนหน้า (บริบทเท่านั้น ห้ามแปลซ้ำ — ต้นฉบับด้านล่างเล่าต่อจากตรงนี้ ให้ประโยคแรกรับช่วงต่อได้ลื่น ไม่ขึ้นต้นเหมือนเริ่มฉากใหม่):\n${before}\n\n` : ''}${NUM_NOTE}\n\nต้นฉบับ:\n${numberParas(text)}`;
+  const user = `${pronounRules(ctx)}GLOSSARY ปัจจุบัน:\n${glossaryJson(ctx)}\n\n${sensesNote(SENSES, g, text)}${refNote(g, text + title)}บท: ${title}\n\n${hasTitle ? TITLE_NOTE + '\n\n' : ''}${before ? `ช่วงก่อนหน้า (บริบทเท่านั้น ห้ามแปลซ้ำ — ต้นฉบับด้านล่างเล่าต่อจากตรงนี้ ให้ประโยคแรกรับช่วงต่อได้ลื่น ไม่ขึ้นต้นเหมือนเริ่มฉากใหม่):\n${before}\n\n` : ''}${NUM_NOTE}\n\nต้นฉบับ:\n${numberParas(text)}`;
   const nSrc = paraLines(text).length;
   let th = '';
   let gl = '{}';
@@ -622,7 +659,7 @@ async function idiomPass(body: string, source: string, g: Glossary, notes: strin
   const bigTerms = Object.fromEntries(Object.entries(BIG).filter(([zh]) => new RegExp(`(?<![\\d.])${zh}`).test(source)));
   const miss = missingTerms({ ...terms, ...bigTerms }, source.replaceAll('<!-- chunk -->', ''), body);
   const missNote = miss.length ? `ศัพท์ที่ต้นฉบับมี แต่คำแปลยังไม่ใช้คำตาม GLOSSARY — หาคำที่แปลแทนไว้ แล้วใส่ใน replace ให้เป็นคำนี้ ("all":true ถ้าโผล่หลายที่):\n${miss.map(([zh, th]) => `- ${zh} = ${th}`).join('\n')}\n\n` : '';
-  const out = await chat(IDIOM_SYSTEM, `${pronounRules(rel)}${missNote}GLOSSARY terms:\n${JSON.stringify(terms)}\n\n${sensesNote(SENSES, g, source)}ต้นฉบับ:\n${source.replaceAll('<!-- chunk -->', '')}\n\nคำแปล:\n${body.replaceAll('<!-- chunk -->', '')}`, 0.2, 'idioms').catch(() => '');
+  const out = await chat(IDIOM_SYSTEM, `${pronounRules(rel)}${missNote}GLOSSARY terms:\n${JSON.stringify(terms)}\n\n${sensesNote(SENSES, g, source)}${refNote(g, source)}ต้นฉบับ:\n${source.replaceAll('<!-- chunk -->', '')}\n\nคำแปล:\n${body.replaceAll('<!-- chunk -->', '')}`, 0.2, 'idioms').catch(() => '');
   let r: { notes?: { zh?: string; th?: string; note?: string }[]; terms?: { zh?: string; th?: string }[]; replace?: { from?: string; to?: string; all?: boolean }[] } = {};
   try { r = JSON.parse(out.slice(out.indexOf('{'), out.lastIndexOf('}') + 1)); } catch { return { body, notes, added: 0, fixed: 0 }; }
   // คำอังกฤษห้ามเข้ามาทาง replace ด้วย — รอบนี้รันหลัง fixCJK จึงไม่มีอะไรจับอีก (เคยได้ "โจวโจวsucked ลิ้น", "Cost")
@@ -1005,6 +1042,8 @@ function seedCanon(id: string, canonPath: string) {
     if (old && old !== th && old.length >= 3) renames.set(old, th);
     g.terms[zh] = th;
   }
+  // canon เปิดคลังอ้างอิงได้ (เช่น "refs": ["pokemon"] → ref/pokemon.json ส่งผ่าน refNote)
+  if (canon.refs?.length) g.refs = [...new Set([...(g.refs ?? []), ...canon.refs])];
   writeJson(gPath, g);
   // แก้ชื่อเดิมในบทที่แปลแล้ว (ยาวก่อน กันแทนซ้อน)
   let n = 0;

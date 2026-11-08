@@ -82,7 +82,18 @@ const shuba69: Site = {
         return [{ cid, title: a.textContent?.trim() ?? '', url: `https://www.69shuba.com/txt/${id}/${cid}` }];
       });
     }, bookId);
-    return links.sort((a, b) => Number(a.cid) - Number(b.cid));
+    links.sort((a, b) => Number(a.cid) - Number(b.cid));
+    // บางเรื่องลงซ้ำทั้งเรื่องสองชุด (30187: ชุดแรก "1.第1章 方缘"… ชุดหลังรหัสใหม่ "第1章 方缘"… เลขตอนเหลื่อม)
+    // → เจอตอนแรกซ้ำกลางสารบัญ และส่วนที่เหลือซ้ำชื่อกับชุดแรก ≥80% = ตัดชุดหลังทิ้ง
+    const norm = (t: string) => t.replace(/^\d+[.、]\s*/, '').replace(/^第\s*\d+\s*章\s*/, '').trim();
+    const first = norm(links[0]?.title ?? '');
+    const restart = first.length >= 2 ? links.findIndex((l, i) => i > 10 && norm(l.title) === first) : -1;
+    if (restart > 0) {
+      const before = new Set(links.slice(0, restart).map((l) => norm(l.title)));
+      const rest = links.slice(restart);
+      if (rest.filter((l) => before.has(norm(l.title))).length >= rest.length * 0.8) return links.slice(0, restart);
+    }
+    return links;
   },
 };
 

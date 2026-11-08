@@ -41,6 +41,7 @@ comfyui/textToImagePromp
 *.mp4
 uploads/
 ref/
+!tools/novel-reader/ref/
 output/
 
 # os / editor
