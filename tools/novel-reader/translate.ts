@@ -474,7 +474,7 @@ export function insane(th: string, source: string): string | null {
   if (th.split('\n').some((l) => l.length > 1500)) return 'บรรทัดยาวผิดปกติ (ติดลูป)';
   if (/^===/m.test(th)) return 'marker หลุด';
   const mid = th.slice(th.length / 2, th.length / 2 + 15);
-  if (mid.length === 15 && th.split(mid).length > 6) return 'ข้อความซ้ำวน';
+  if (mid.length === 15 && th.split(mid).length > 6) return `ข้อความซ้ำวน ×${th.split(mid).length - 1}: "${mid}"`;
   const srcParas = source.split('\n').filter((l) => l.trim()).length;
   const thParas = th.split('\n').filter((l) => l.trim()).length;
   if (srcParas >= 8 && thParas < srcParas * 0.6) return `ย่อหน้าหาย (${thParas}/${srcParas})`;
@@ -589,6 +589,13 @@ async function translateChunk(text: string, g: Glossary, title: string, prev?: s
     const bad = insane(th.trim(), text);
     if (!bad) break;
     console.error(`แปลผิดรูป (${bad}) — ลองใหม่ ${attempt}/3`);
+    // เก็บผลที่ผิดไว้ดูสาเหตุ (ลูปจริง หรือประโยคซ้ำที่ต้นฉบับก็ซ้ำ)
+    try { appendFileSync(join(import.meta.dirname, 'logs', 'insane.log'), `==== ${new Date().toISOString()} ${title} · ${bad}
+--- zh
+${text}
+--- th
+${th}
+`); } catch {}
   }
   let delta: Delta = {};
   const json = gl.slice(gl.indexOf('{'), gl.lastIndexOf('}') + 1); // ตัด ```json / ข้อความเกินหน้า-หลัง
