@@ -473,8 +473,9 @@ export function insane(th: string, source: string): string | null {
   if (r < 1.2) return `สั้นผิดปกติ (${r.toFixed(1)}×)`;
   if (th.split('\n').some((l) => l.length > 1500)) return 'บรรทัดยาวผิดปกติ (ติดลูป)';
   if (/^===/m.test(th)) return 'marker หลุด';
-  const mid = th.slice(th.length / 2, th.length / 2 + 15);
-  if (mid.length === 15 && th.split(mid).length > 6) return `ข้อความซ้ำวน ×${th.split(mid).length - 1}: "${mid}"`;
+  // ตัวอย่าง 40 ตัวอักษร (เดิม 15 → จับผิดชื่อเฉพาะยาวที่ใช้ซ้ำจริง เช่น "ร้านเพาะเลี้ยงโปเกมอนโยวโยว" ×11 ในบทเดียว)
+  const mid = th.slice(th.length / 2, th.length / 2 + 40);
+  if (mid.length === 40 && th.split(mid).length > 6) return `ข้อความซ้ำวน ×${th.split(mid).length - 1}: "${mid}"`;
   const srcParas = source.split('\n').filter((l) => l.trim()).length;
   const thParas = th.split('\n').filter((l) => l.trim()).length;
   if (srcParas >= 8 && thParas < srcParas * 0.6) return `ย่อหน้าหาย (${thParas}/${srcParas})`;
