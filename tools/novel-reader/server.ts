@@ -55,7 +55,14 @@ type Job = {
 
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
 const validId = (id: string) => /^[\w-]+$/.test(id) && existsSync(join(LIB, id, 'progress.json'));
-const progress = (id: string): Progress => JSON.parse(readFileSync(join(LIB, id, 'progress.json'), 'utf8'));
+// ชื่อไทยสำรอง (titles-th.json: id → ชื่อไทย) สำหรับเรื่องที่ progress.json ยังไม่มี titleTh เช่นเรื่องจากคิวแฟนฟิค
+const TITLES_TH = join(ROOT, 'titles-th.json');
+let titlesTh: { at: number; map: Record<string, string> } = { at: 0, map: {} };
+const titleThFallback = (id: string) => {
+  try { const at = statSync(TITLES_TH).mtimeMs; if (at !== titlesTh.at) titlesTh = { at, map: JSON.parse(readFileSync(TITLES_TH, 'utf8')) }; } catch {}
+  return titlesTh.map[id];
+};
+const progress = (id: string): Progress => { const p: Progress = JSON.parse(readFileSync(join(LIB, id, 'progress.json'), 'utf8')); p.titleTh ||= titleThFallback(id); return p; };
 const chFile = (id: string, n: number, zh = false) => join(LIB, id, 'chapters', `chapter${n}${zh ? '.zh' : ''}.md`);
 const bookName = (p: Progress, id: string) => p.titleTh || p.bookTitle || id;
 const readingFile = (id: string) => join(LIB, id, 'reading.json');

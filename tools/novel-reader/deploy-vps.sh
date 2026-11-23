@@ -24,7 +24,7 @@ if [ "$MODE" = "--pull-library" ]; then
   echo "✓ เสร็จ"; exit 0
 fi
 
-FILES="server.ts auth.ts translate.ts prefetch.ts extract-terms.ts sites.ts cdp-page.ts http-page.ts glossary.ts pronoun-fix.ts senses.json package.json style translators ref"
+FILES="server.ts titles-th.json auth.ts translate.ts prefetch.ts extract-terms.ts sites.ts cdp-page.ts http-page.ts glossary.ts pronoun-fix.ts senses.json package.json style translators ref"
 [ "$MODE" = "--push-library" ] && FILES="$FILES library" && echo "⚠ จะทับ library บน VPS ($(du -sh library | cut -f1))"
 echo "→ ส่งโค้ด"
 # ไม่ส่ง: ความลับ/บัญชี, log ค่าใช้จ่าย, สำรองคำแปล, โปรไฟล์ Chrome
@@ -39,7 +39,7 @@ DIR=$1
 export PATH=/opt/node/bin:$PATH
 cd "$DIR"
 old=$(sha1sum package.json 2>/dev/null | cut -d' ' -f1 || true)
-for f in .incoming/*.ts .incoming/package.json .incoming/senses.json; do [ -f "$f" ] && cp "$f" .; done
+for f in .incoming/*.ts .incoming/package.json .incoming/senses.json .incoming/titles-th.json; do [ -f "$f" ] && cp "$f" .; done
 for d in style translators ref; do rm -rf "$d" && mv ".incoming/$d" .; done
 if [ -d .incoming/library ]; then
   # สลับทั้งก้อน แต่เก็บกุญแจ session ของ VPS ไว้ (ไม่งั้นทุกคนหลุดล็อกอิน)
