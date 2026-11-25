@@ -68,8 +68,8 @@ const SETTINGS = (() => { try { return JSON.parse(readFileSync(join(LIB, 'settin
 const PROVIDER_ARG = opt('--provider') ?? process.env.NR_PROVIDER;
 let MODEL = opt('--model') ?? (PROVIDER_ARG === 'ollama' ? OLLAMA_MODEL : SETTINGS.model ?? process.env.DEEPSEEK_MODEL ?? 'deepseek-chat');
 let PROVIDER = PROVIDER_ARG ?? (/^gpt-/.test(MODEL) ? 'openai' : 'deepseek');
-// --provider codex → เรียก `codex exec` (แพ็กเกจ ChatGPT ที่ล็อกอินไว้ในเครื่อง ไม่เสียเงินต่อ token) ; รุ่นเริ่มต้น gpt-5.6-luna
-if (PROVIDER === 'codex' && !opt('--model')) MODEL = 'gpt-5.6-luna';
+// --provider codex → เรียก `codex exec` (แพ็กเกจ ChatGPT ที่ล็อกอินไว้ในเครื่อง ไม่เสียเงินต่อ token) ; รุ่นเริ่มต้น gpt-6-luna (ต้องใช้ codex-cli ≥0.172)
+if (PROVIDER === 'codex' && !opt('--model')) MODEL = 'gpt-6-luna';
 const KEY = PROVIDER === 'openai' ? process.env.OPENAI_API_KEY : PROVIDER === 'codex' ? 'codex' : process.env.DEEPSEEK_API_KEY;
 const THINKING = opt('--thinking'); // ไม่ใส่ = ปิดการคิด (เร็ว/ถูก เหมือน deepseek-chat)
 if (THINKING && !['low', 'high', 'max'].includes(THINKING)) fail('--thinking ต้องเป็น low|high|max');
