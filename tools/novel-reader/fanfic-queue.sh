@@ -35,6 +35,11 @@ for q in "${QUEUE[@]}"; do
     *) B=$q; T=$P; G=$GP ;;
   esac
   grep -qx "$B" logs/fanfic-queue.done && continue
+  # สั่งพักหลังจบเรื่องปัจจุบัน: สร้างไฟล์ logs/fanfic-queue.stop (เจอแล้วลบทิ้ง รันครั้งหน้าไปต่อตามปกติ)
+  if [ -f logs/fanfic-queue.stop ]; then
+    rm -f logs/fanfic-queue.stop
+    log "พักคิวตามที่สั่ง (เรื่องถัดไป: $B)"; status "PAUSED|$B|พักคิวแล้ว — เรื่องถัดไป $B"; exit 0
+  fi
   log "== เรื่อง $i/$total: $B ($T)"
   if [ ! -f "library/$B/raw/index.json" ]; then
     status "$i/$total|$B|ดึงต้นฉบับ"
@@ -56,8 +61,12 @@ for q in "${QUEUE[@]}"; do
   for round in 1 2 3 4 5 6 7; do
     [ "$m" -eq 0 ] && break
     [ $round -gt 1 ] && { log "เรื่อง $B ยังขาด $m บท — พัก 30 นาที (รอบ $round)"; status "$i/$total|$B|พักรอโควตา ขาด $m/$t"; sleep 1800; }
-    status "$i/$total|$B|กำลังแปล ขาด $m/$t"
-    NR_STATUS="$i/$total|$B" bash codex-batch.sh 1 "$n" "$W" "$B" 100
+    status "$i/$total|$B|กำลังแปล เหลือ $m จาก $t ตอน"
+    # อัปเดตไฟล์สถานะทุก 1 นาทีระหว่างแปล
+    ( while sleep 60; do read -r mm tt _ <<< "$(missing_count "$B")"; status "$i/$total|$B|กำลังแปล เหลือ $mm จาก $tt ตอน"; done ) &
+    TICK=$!
+    bash codex-batch.sh 1 "$n" "$W" "$B" 100
+    kill "$TICK" 2>/dev/null
     read -r m t n <<< "$(missing_count "$B")"
   done
   if [ "$m" -eq 0 ]; then echo "$B" >> logs/fanfic-queue.done; log "✓ เรื่อง $B ครบ $t บท"; else log "✗ เรื่อง $B ยังขาด $m บท ข้ามไปก่อน"; fi
