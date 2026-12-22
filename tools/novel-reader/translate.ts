@@ -71,8 +71,8 @@ let MODEL = opt('--model') ?? (PROVIDER_ARG === 'ollama' ? OLLAMA_MODEL : SETTIN
 let PROVIDER = PROVIDER_ARG ?? (/^gpt-/.test(MODEL) ? 'openai' : 'deepseek');
 // --provider codex → เรียก `codex exec` (แพ็กเกจ ChatGPT ที่ล็อกอินไว้ในเครื่อง ไม่เสียเงินต่อ token) ; รุ่นเริ่มต้น gpt-6-luna (ต้องใช้ codex-cli ≥0.172)
 if (PROVIDER === 'codex' && !opt('--model')) MODEL = 'gpt-6-luna';
-// --provider claude → เรียก `claude -p` (แพ็กเกจ Claude ที่ล็อกอินไว้ในเครื่อง) ; รุ่นเริ่มต้น claude-sonnet-5-5
-if (PROVIDER === 'claude' && !opt('--model')) MODEL = 'claude-sonnet-5-5';
+// --provider claude → เรียก `claude -p` (แพ็กเกจ Claude ที่ล็อกอินไว้ในเครื่อง) ; รุ่นเริ่มต้น claude-sonnet-5-6
+if (PROVIDER === 'claude' && !opt('--model')) MODEL = 'claude-sonnet-5-6';
 const KEY = PROVIDER === 'openai' ? process.env.OPENAI_API_KEY : PROVIDER === 'codex' || PROVIDER === 'claude' ? PROVIDER : process.env.DEEPSEEK_API_KEY;
 const THINKING = opt('--thinking'); // ไม่ใส่ = ปิดการคิด (เร็ว/ถูก เหมือน deepseek-chat)
 if (THINKING && !['low', 'high', 'max'].includes(THINKING)) fail('--thinking ต้องเป็น low|high|max');
@@ -1327,6 +1327,13 @@ if (flag('--raw')) {
   writeJson(pPath, prog);
   PROFILE = prog.translator ? loadProfile(prog.translator) : '';
   const g = readJson<Glossary>(gPath, emptyGlossary());
+  // canon อาจมีชื่อเพิ่มหลังผูกนักแปลไปแล้ว → เติมเฉพาะชื่อที่คลังเรื่องนี้ยังไม่มี (กันโมเดลตั้งชื่อเมือง/หัวหน้ายิมเอง)
+  const canonPath = prog.translator ? join(TRANSLATORS, prog.translator, 'canon.json') : '';
+  if (canonPath && existsSync(canonPath)) {
+    const canon = readJson<Glossary>(canonPath, emptyGlossary());
+    for (const [zh, c] of Object.entries(canon.characters)) g.characters[zh] ??= { ...c, locked: true };
+    for (const [zh, t] of Object.entries(canon.terms)) g.terms[zh] ??= t;
+  }
   const [lo, hi] = (opt('--range') ?? '1-999999').split('-').map(Number);
   const rawOf = (cid: string) => join(dir, 'raw', `${cid}.json`);
   const outOf = (n: number) => join(dir, 'chapters', `chapter${n}`);

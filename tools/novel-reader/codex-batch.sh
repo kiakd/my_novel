@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # แปลด้วย Codex (แพ็กเกจ ChatGPT ในเครื่องนี้ ไม่ใช้ API key) ทีละชุด 50 บท → อัปขึ้น VPS + สร้างหน้าอ่านใหม่ แล้วทำชุดถัดไปเอง
-# ใช้ Claude แทน: NR_PROVIDER=claude (รุ่นเริ่มต้น claude-sonnet-5-5 ผ่าน `claude -p`)
+# ใช้ Claude แทน: NR_PROVIDER=claude (รุ่นเริ่มต้น claude-sonnet-5-6 ผ่าน `claude -p`)
 # ต้องมี library/<เรื่อง>/raw/ (prefetch.ts บน VPS แล้วดึงลงมา) + glossary.json + progress.json ล่าสุดจาก VPS
 #
 #   bash codex-batch.sh <บทเริ่ม> <บทสุดท้าย> [workers=6] [เรื่อง=45305] [บทต่อชุด=50]
