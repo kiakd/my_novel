@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # แปลด้วย Codex (แพ็กเกจ ChatGPT ในเครื่องนี้ ไม่ใช้ API key) ทีละชุด 50 บท → อัปขึ้น VPS + สร้างหน้าอ่านใหม่ แล้วทำชุดถัดไปเอง
+# ใช้ Claude แทน: NR_PROVIDER=claude (รุ่นเริ่มต้น claude-sonnet-5-5 ผ่าน `claude -p`)
 # ต้องมี library/<เรื่อง>/raw/ (prefetch.ts บน VPS แล้วดึงลงมา) + glossary.json + progress.json ล่าสุดจาก VPS
 #
 #   bash codex-batch.sh <บทเริ่ม> <บทสุดท้าย> [workers=6] [เรื่อง=45305] [บทต่อชุด=50]
@@ -46,7 +47,7 @@ log "เริ่ม: บท $FROM-$TO · ครั้งละ $W บท · ช
 for ((s=FROM; s<=TO; s+=CH)); do
   e=$((s+CH-1)); [ $e -gt $TO ] && e=$TO
   for try in 1 2 3; do
-    node translate.ts --raw --provider codex --book "$BOOK" --range "$s-$e" --workers "$W" >> logs/codex-batch.log 2>&1
+    node translate.ts --raw --provider "${NR_PROVIDER:-codex}" --book "$BOOK" --range "$s-$e" --workers "$W" >> logs/codex-batch.log 2>&1
     m=$(missing "$s" "$e")
     [ -z "$m" ] && break
     log "ชุด $s-$e ยังขาด: $m (รอบ $try)"
@@ -56,7 +57,7 @@ done
 m=$(missing "$FROM" "$TO")
 if [ -n "$m" ]; then
   log "เก็บตก: $m"
-  node translate.ts --raw --provider codex --book "$BOOK" --range "$FROM-$TO" --only "$m" --workers "$W" >> logs/codex-batch.log 2>&1
+  node translate.ts --raw --provider "${NR_PROVIDER:-codex}" --book "$BOOK" --range "$FROM-$TO" --only "$m" --workers "$W" >> logs/codex-batch.log 2>&1
   push "$FROM" "$TO"
 fi
 log "จบ: ยังขาด [$(missing "$FROM" "$TO")]"

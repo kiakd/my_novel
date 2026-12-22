@@ -15,7 +15,7 @@
 // stdout = สรุปสั้น (สำหรับ skill) — เนื้อหาคำแปลอยู่ใน library/<book>/chapters/*.md และ reader.html
 import { CdpPage, listTabs, responsive, type Page } from './cdp-page.ts';
 import { HttpPage } from './http-page.ts';
-import { mkdirSync, existsSync, readFileSync, writeFileSync, readdirSync, statSync, appendFileSync } from 'node:fs';
+import { mkdirSync, existsSync, readFileSync, writeFileSync, readdirSync, statSync, appendFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { spawn } from 'node:child_process';
@@ -70,10 +70,12 @@ let MODEL = opt('--model') ?? (PROVIDER_ARG === 'ollama' ? OLLAMA_MODEL : SETTIN
 let PROVIDER = PROVIDER_ARG ?? (/^gpt-/.test(MODEL) ? 'openai' : 'deepseek');
 // --provider codex → เรียก `codex exec` (แพ็กเกจ ChatGPT ที่ล็อกอินไว้ในเครื่อง ไม่เสียเงินต่อ token) ; รุ่นเริ่มต้น gpt-6-luna (ต้องใช้ codex-cli ≥0.172)
 if (PROVIDER === 'codex' && !opt('--model')) MODEL = 'gpt-6-luna';
-const KEY = PROVIDER === 'openai' ? process.env.OPENAI_API_KEY : PROVIDER === 'codex' ? 'codex' : process.env.DEEPSEEK_API_KEY;
+// --provider claude → เรียก `claude -p` (แพ็กเกจ Claude ที่ล็อกอินไว้ในเครื่อง) ; รุ่นเริ่มต้น claude-sonnet-5-5
+if (PROVIDER === 'claude' && !opt('--model')) MODEL = 'claude-sonnet-5-5';
+const KEY = PROVIDER === 'openai' ? process.env.OPENAI_API_KEY : PROVIDER === 'codex' || PROVIDER === 'claude' ? PROVIDER : process.env.DEEPSEEK_API_KEY;
 const THINKING = opt('--thinking'); // ไม่ใส่ = ปิดการคิด (เร็ว/ถูก เหมือน deepseek-chat)
 if (THINKING && !['low', 'high', 'max'].includes(THINKING)) fail('--thinking ต้องเป็น low|high|max');
-if (!['deepseek', 'openai', 'ollama', 'codex'].includes(PROVIDER)) fail(`ไม่รู้จัก --provider ${PROVIDER} (deepseek|openai|ollama|codex)`);
+if (!['deepseek', 'openai', 'ollama', 'codex', 'claude'].includes(PROVIDER)) fail(`ไม่รู้จัก --provider ${PROVIDER} (deepseek|openai|ollama|codex|claude)`);
 if (PROVIDER === 'deepseek' && !KEY) fail('ไม่พบ DEEPSEEK_API_KEY ใน novel/.env');
 if (PROVIDER === 'openai' && !KEY) fail('ไม่พบ OPENAI_API_KEY ใน .env');
 
@@ -286,6 +288,40 @@ async function codexChat(system: string, user: string): Promise<{ text: string; 
   return { text, tokens };
 }
 
+// ---------- Claude Code CLI เป็นตัวแปล (แพ็กเกจ Claude ไม่ใช้ API key) ----------
+// ไม่ใช้ --bare (ข้ามการอ่าน login → "Not logged in") ; ปิดเครื่องมือ/MCP/settings ของเครื่องแทน → ไม่โหลด hook/plugin
+// system ส่งผ่านไฟล์ (prompt ยาวเกินขีดจำกัด command line ของ Windows) ; user ส่งทาง stdin
+const CLAUDE_DIR = join(tmpdir(), 'nr-claude');
+let claudeSeq = 0;
+async function claudeChat(system: string, user: string): Promise<{ text: string; inTok: number; outTok: number }> {
+  mkdirSync(CLAUDE_DIR, { recursive: true });
+  const sysFile = join(CLAUDE_DIR, `sys-${process.pid}-${++claudeSeq}.txt`);
+  writeFileSync(sysFile, system);
+  const args = ['-p', '--model', MODEL, '--tools', '', '--strict-mcp-config', '--setting-sources', '', '--no-session-persistence',
+    '--system-prompt-file', sysFile, '--output-format', 'json', ...(THINKING ? ['--effort', THINKING === 'max' ? 'max' : THINKING] : [])];
+  const { code, out } = await new Promise<{ code: number; out: string }>((res) => {
+    const c = spawn('claude', args, { cwd: CLAUDE_DIR, windowsHide: true });
+    let out = '';
+    c.stdout.on('data', (d) => (out += d));
+    c.stderr.on('data', (d) => (out += d));
+    const kill = setTimeout(() => c.kill(), 8 * 60_000);
+    c.on('close', (code) => { clearTimeout(kill); res({ code: code ?? 1, out }); });
+    c.on('error', (e) => { clearTimeout(kill); res({ code: 1, out: String(e) }); });
+    c.stdin.end(user);
+  });
+  try { rmSync(sysFile, { force: true }); } catch {}
+  let j: any;
+  try { j = JSON.parse(out.slice(out.indexOf('{'))); } catch { throw new Error(`claude exit ${code}: ${out.slice(-300)}`); }
+  if (j.is_error || !String(j.result ?? '').trim()) {
+    const msg = `${j.api_error ?? ''} ${j.result ?? ''}`.slice(0, 300);
+    // โควตาแพ็กเกจหมด/โดนจำกัดความถี่ → ใช้ตัวรอ-ลองใหม่เดียวกับ Codex
+    if (/limit|rate_limit|429|overloaded|529/i.test(msg)) throw new Error(`CODEX_LIMIT claude: ${msg}`);
+    throw new Error(`claude error: ${msg}`);
+  }
+  const u = j.usage ?? {};
+  return { text: j.result, inTok: (u.input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0), outTok: u.output_tokens ?? 0 };
+}
+
 // stage = ขั้นที่เรียก (translate / translate-retry / polish / fix-lines / fix-words / fix-para) — ไว้แยกค่าใช้จ่ายใน log
 async function chat(system: string, user: string, temperature = 0.7, stage = 'other'): Promise<string> {
   for (let attempt = 1; ; attempt++) {
@@ -297,6 +333,15 @@ async function chat(system: string, user: string, temperature = 0.7, stage = 'ot
         logUsage(stage, Date.now() - t0, { prompt_tokens: r.tokens });
         trace(stage, system, user, r.text, { ms: Date.now() - t0, attempt, tokens: r.tokens });
         USAGE.calls++;
+        return r.text;
+      }
+      if (PROVIDER === 'claude') {
+        const r = await claudeChat(system, user);
+        logUsage(stage, Date.now() - t0, { prompt_tokens: r.inTok, completion_tokens: r.outTok });
+        trace(stage, system, user, r.text, { ms: Date.now() - t0, attempt, tokens: r.inTok + r.outTok });
+        USAGE.calls++;
+        USAGE.miss += r.inTok;
+        USAGE.out += r.outTok;
         return r.text;
       }
       const openai = PROVIDER === 'openai';
@@ -350,7 +395,7 @@ async function chat(system: string, user: string, temperature = 0.7, stage = 'ot
       // โควตา Codex (แพ็กเกจ) หมด → พัก 10 นาทีแล้วลองใหม่ (ได้ถึง ~5 ชม.)
       if (/CODEX_LIMIT/.test(String((e as Error).message))) {
         if (attempt >= 30) throw e;
-        console.error(`โควตา Codex เต็ม — พัก 10 นาที (${attempt}/30)`);
+        console.error(`โควตา ${PROVIDER === "claude" ? "Claude" : "Codex"} เต็ม — พัก 10 นาที (${attempt}/30)`);
         await sleep(10 * 60_000);
         continue;
       }
@@ -916,6 +961,8 @@ async function finishChapter(draftPart: DraftPart, cur: { title: string }, g: Gl
     if (t && (t.length <= 80 || /^(บทที่|ตอนที่)\s*\d+/.test(t)) && !/[一-鿿]/.test(t)) { titleTh = t; results[0].th = rest.join('\n').trim(); }
     else if (/^(บทที่|ตอนที่)\s*\d+/.test(t) || t === titleTh) results[0].th = rest.join('\n').trim();
   }
+  // ต้นฉบับ 第N章 → หัวบทใช้ "บทที่" เสมอ (โมเดลบางทีเขียน "ตอนที่" ทำให้หัวบทในเรื่องเดียวกันไม่เหมือนกัน)
+  if (/第\s*[\d零一二三四五六七八九十百千]+\s*章/.test(cur.title)) titleTh = titleTh.replace(/^ตอนที่(\s*\d)/, 'บทที่$1');
   // เลขหมายเหตุของแต่ละก้อนเริ่ม 1 → เรียงเลขใหม่ต่อกันทั้งบท; เครื่องหมายที่ไม่มีคำอธิบายตัดทิ้ง
   const notes: string[] = [];
   const bodies = results.map((r) => r.th.replace(/\[\^(\d+)\]/g, (_, d) => {
