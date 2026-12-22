@@ -22,6 +22,7 @@ import { spawn } from 'node:child_process';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { createHash } from 'node:crypto';
 import { siteFor, SITES, type Chapter } from './sites.ts';
+import { normalizeHeading, stripLeakedNums } from './text-fix.ts';
 import { emptyGlossary, merge, pronounRules, relevant, sensesNote, type Delta, type Glossary } from './glossary.ts';
 import { applyRule, candidates, mechanicalFixes, normalizeZhNumbers, rulesFrom } from './pronoun-fix.ts';
 
@@ -962,7 +963,7 @@ async function finishChapter(draftPart: DraftPart, cur: { title: string }, g: Gl
     else if (/^(บทที่|ตอนที่)\s*\d+/.test(t) || t === titleTh) results[0].th = rest.join('\n').trim();
   }
   // ต้นฉบับ 第N章 → หัวบทใช้ "บทที่" เสมอ (โมเดลบางทีเขียน "ตอนที่" ทำให้หัวบทในเรื่องเดียวกันไม่เหมือนกัน)
-  if (/第\s*[\d零一二三四五六七八九十百千]+\s*章/.test(cur.title)) titleTh = titleTh.replace(/^ตอนที่(\s*\d)/, 'บทที่$1');
+  titleTh = normalizeHeading(titleTh, cur.title);
   // เลขหมายเหตุของแต่ละก้อนเริ่ม 1 → เรียงเลขใหม่ต่อกันทั้งบท; เครื่องหมายที่ไม่มีคำอธิบายตัดทิ้ง
   const notes: string[] = [];
   const bodies = results.map((r) => r.th.replace(/\[\^(\d+)\]/g, (_, d) => {
@@ -974,7 +975,7 @@ async function finishChapter(draftPart: DraftPart, cur: { title: string }, g: Gl
   // รอบหมายเหตุสำนวน + คำสำคัญประจำเรื่อง (ปิดด้วย --no-notes)
   const ip = flag('--no-notes') ? { body: bodies.join(CHUNK_MARK), notes, added: 0, fixed: 0 } : await idiomPass(bodies.join(CHUNK_MARK), pieces.join(CHUNK_MARK), g, notes);
   const fin = await finishBody(ip.body, pieces.join(CHUNK_MARK), g);
-  writeFileSync(`${base}.md`, `# ${mechanicalFixes(titleTh).body}\n\n${fin.body}\n${notesBlock(ip.notes)}`);
+  writeFileSync(`${base}.md`, `# ${mechanicalFixes(titleTh).body}\n\n${stripLeakedNums(fin.body, pieces.join("\n")).body}\n${notesBlock(ip.notes)}`);
   writeFileSync(`${base}.zh.md`, `# ${cur.title}\n\n${pieces.join(CHUNK_MARK)}\n`); // ต้นฉบับ — แสดงคู่ใน reader
   return titleTh;
 }
@@ -1174,7 +1175,7 @@ if (flag('--repolish') || flag('--notes')) {
     const same = out.every((c, k) => c === th[k]);
     const ip = await idiomPass(out.join(CHUNK_MARK), zh.join(CHUNK_MARK), g, parseNoteLines(notesTail));
     const fin = await finishBody(ip.body, zh.join(CHUNK_MARK), g);
-    writeFileSync(file, `${head}\n\n${fin.body}\n${notesBlock(ip.notes)}`);
+    writeFileSync(file, `${head}\n\n${stripLeakedNums(fin.body, zh.join("\n")).body}\n${notesBlock(ip.notes)}`);
     const extra = `หมายเหตุ +${ip.added}${ip.fixed + fin.fixed ? ` · แก้ ${ip.fixed + fin.fixed} จุด` : ''}`;
     lines.push(polishToo ? `✓ เกลาใหม่ บทที่ ${n}: ${head.replace(/^#\s*/, '')}${same ? ' (คงเดิม — ผลเกลาผิดรูป)' : ''} · ${extra}` : `✓ บทที่ ${n}: ${extra}`);
   }

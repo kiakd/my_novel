@@ -24,7 +24,7 @@ if [ "$MODE" = "--pull-library" ]; then
   echo "✓ เสร็จ"; exit 0
 fi
 
-FILES="server.ts titles-th.json auth.ts translate.ts prefetch.ts extract-terms.ts sites.ts cdp-page.ts http-page.ts glossary.ts pronoun-fix.ts senses.json package.json style translators ref"
+FILES="server.ts titles-th.json auth.ts translate.ts text-fix.ts fix-library.ts prefetch.ts extract-terms.ts sites.ts cdp-page.ts http-page.ts glossary.ts pronoun-fix.ts senses.json package.json style translators ref"
 [ "$MODE" = "--push-library" ] && FILES="$FILES library" && echo "⚠ จะทับ library บน VPS ($(du -sh library | cut -f1))"
 echo "→ ส่งโค้ด"
 # ไม่ส่ง: ความลับ/บัญชี, log ค่าใช้จ่าย, สำรองคำแปล, โปรไฟล์ Chrome
